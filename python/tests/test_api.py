@@ -278,6 +278,32 @@ def test_a_lazy_array_of_unknown_extent_is_checked_after_reading():
         inkrs._as_volume(Unknown((float("nan"), 100, 128), np.zeros((17, 100, 128), np.uint8)), 128)
 
 
+@pytest.mark.parametrize("method", ["infer", "sweep"])
+def test_unknown_depth_is_read_once_before_selecting_layers(method):
+    class UnknownDepth(_Lazy):
+        reads = 0
+
+        def __array__(self, *args, **kwargs):
+            self.reads += 1
+            return np.zeros((21, 128, 128), np.uint8)
+
+    class Runner:
+        def run_array(self, arr, specs, *args):
+            assert arr.shape == (21, 128, 128)
+            return [((first, step), None) for first, step, *_ in specs]
+
+    e = inkrs.Engine.__new__(inkrs.Engine)
+    e.patch, e._v8, e.reader, e._engine = 128, None, "reader-v2", Runner()
+    volume = UnknownDepth((float("nan"), 128, 128))
+    if method == "infer":
+        maps = e.infer(volume, direction="both")
+        assert maps == {"forward": (2, 1), "reverse": (18, -1)}
+    else:
+        maps = e.sweep(volume, [-1, 1], direction="forward")
+        assert maps == {(-1, "forward"): (1, 1), (1, "forward"): (3, 1)}
+    assert volume.reads == 1
+
+
 def test_over_4_gib_is_unsupported(monkeypatch):
     monkeypatch.setattr(inkrs, "_MAX_VOLUME_BYTES", 17 * 128 * 128)
     inkrs._as_volume(np.zeros((16, 128, 128), np.uint8), 128)

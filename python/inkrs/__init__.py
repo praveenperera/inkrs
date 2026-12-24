@@ -328,14 +328,19 @@ def _as_volume(volume: Any, patch: int) -> np.ndarray:
     return np.ascontiguousarray(arr)
 
 
-def _volume_depth(volume: Any) -> int:
+def _volume_with_depth(volume: Any, patch: int) -> tuple[Any, int]:
     if _is_path(volume):
         root = Path(volume)
         for meta in (root / ".zarray", root / "0" / ".zarray"):
             if meta.is_file():
-                return int(json.loads(meta.read_text())["shape"][0])
+                return volume, int(json.loads(meta.read_text())["shape"][0])
         raise InkrsError(f"{root}: no zarr v2 array")
-    return int(volume.shape[0])
+    depth = volume.shape[0]
+    # A lazy selection can have unknown depth. Reuse the array we read to choose the windows.
+    if isinstance(depth, (float, np.floating)) and np.isnan(depth):
+        volume = _as_volume(volume, patch)
+        depth = volume.shape[0]
+    return volume, int(depth)
 
 
 def _cache_dir() -> Path:
@@ -837,7 +842,7 @@ class Engine:
         if blend != "hann":
             raise ValueError(f"blend_mode {blend_mode!r} resolves to {blend}; only hann is supported")
         dirs = _directions(direction)
-        depth = _volume_depth(volume)
+        volume, depth = _volume_with_depth(volume, self.patch)
         windows = [_select_layers(depth, layer_start, layer_end, d == "reverse") for d in dirs]
         outputs = cov_outputs = None
         if tta == 8 and output_tiff is not None and Path(output_tiff).suffix != ".npy":
@@ -938,7 +943,7 @@ class Engine:
             _tta_defaults(occupancy, coverage)
         step = _stride(self.reader, self.patch, overlap, stride, fast)
         dirs = _directions(direction)
-        depth = _volume_depth(volume)
+        volume, depth = _volume_with_depth(volume, self.patch)
         keys: list[tuple[int, str]] = []
         windows: list[tuple[int, int]] = []
         files: list[str] = []
